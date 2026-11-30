@@ -1,14 +1,14 @@
 # 💰 Currency Forecasting
 
 <p align="center">
-  <strong>🚀 Environment Setup Guide</strong>
+  <strong>🚀 Environment Setup & Contribution Guide</strong>
 </p>
 
 Welcome to **Currency Forecasting!**
 
-This guide will help you set up the project on your computer, install all required dependencies, and get everything ready to start working.
+This guide will help you set up the project on your computer, install all required dependencies, and learn how to contribute to the project using GitHub.
 
-Don't worry if you're new to Python or Git — just follow the steps below! 😊
+Don't worry if you're new to Python, Git, or GitHub — just follow the steps below! 😊
 
 ---
 
@@ -30,17 +30,40 @@ Before getting started, make sure you have these tools installed:
 
 ---
 
-## 📥 2. Clone the Repository
+## 🍴 2. Fork the Repository
 
-First, open your terminal and download the project from GitHub.
+Since team members don't have direct write access to the original repository, each member must create their own copy using GitHub Fork.
 
-Copy and run this command:
+1. Visit the original repository:
+   [Currency Forecasting — GitHub](https://github.com/zaDev-eg/Currency_forecasting)
+
+2. Click the **Fork** button at the top-right corner.
+
+3. Select your GitHub account as the destination.
+
+4. GitHub will create a copy of the project under your account.
+
+🎉 Now you have your own copy of the project!
+
+> 💡 **Important:** Always clone your own Fork, not the original repository.
+
+---
+
+## 📥 3. Clone Your Fork
+
+Open your terminal and copy the HTTPS URL of your Fork from GitHub:
+
+Go to your Fork → Click **Code** → Copy the HTTPS URL.
+
+Then run:
 
 ```bash
-git clone https://github.com/zaDev-eg/Currency_forecasting.git
+git clone https://github.com/YOUR_GITHUB_USERNAME/Currency_forecasting.git
 ```
 
-Now, move into the project directory:
+Replace `YOUR_GITHUB_USERNAME` with your GitHub username.
+
+Move into the project directory:
 
 ```bash
 cd Currency_forecasting
@@ -50,7 +73,7 @@ cd Currency_forecasting
 
 ---
 
-## 🛠️ 3. Create a Virtual Environment
+## 🛠️ 4. Create a Virtual Environment
 
 A **Virtual Environment** keeps the project's libraries separate from other Python projects on your computer.
 
@@ -72,7 +95,7 @@ python3.12 -m venv .venv
 
 ---
 
-## ⚡ 4. Activate the Virtual Environment
+## ⚡ 5. Activate the Virtual Environment
 
 After creating the environment, you need to activate it before installing the project dependencies.
 
@@ -100,7 +123,7 @@ You should see `(.venv)` at the beginning of your terminal line.
 
 ---
 
-## 📦 5. Upgrade pip
+## 📦 6. Upgrade pip
 
 Before installing the libraries, let's make sure `pip` is up to date.
 
@@ -112,9 +135,7 @@ python -m pip install --upgrade pip
 
 ---
 
-## 🚀 6. Install Project Dependencies
-
-Now comes the easy part!
+## 🚀 7. Install Project Dependencies
 
 All required libraries are listed in the `requirements.txt` file, so you don't need to install them one by one.
 
@@ -128,7 +149,7 @@ python -m pip install -r requirements.txt
 
 ---
 
-## 🔍 7. Verify the Installation
+## 🔍 8. Verify the Installation
 
 Let's make sure the main libraries were installed successfully.
 
@@ -156,7 +177,112 @@ python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA avail
 
 ---
 
-## 🧰 8. Troubleshooting
+## 🌿 9. Create a Branch Before Working
+
+Before making any changes, create a separate Branch for your task.
+
+This keeps your work organized and makes it easier to review contributions.
+
+For example:
+
+```bash
+git checkout -b feature/data-preprocessing
+```
+
+You can choose a branch name that describes your task.
+
+Examples:
+
+- `feature/model-training`
+- `feature/data-preprocessing`
+- `feature/streamlit-interface`
+- `fix/data-loading`
+
+> ⚠️ Avoid working directly on the `main` branch. Use a separate Branch for each task.
+
+---
+
+## 📤 10. Push Your Changes to Your Fork
+
+After finishing your work, save your changes using Git:
+
+```bash
+git add .
+git commit -m "Add data preprocessing"
+```
+
+Then push your Branch to your own GitHub Fork:
+
+```bash
+git push -u origin feature/data-preprocessing
+```
+
+Replace `feature/data-preprocessing` with the name of your actual Branch.
+
+---
+
+## 🔁 11. Create a Pull Request
+
+Once your changes are pushed:
+
+1. Open your Fork on GitHub.
+2. You may see a **Compare & pull request** button. Click it.
+3. Make sure the Pull Request is targeting the original repository:
+   - **Base repository:** `zaDev-eg/Currency_forecasting`
+   - **Base branch:** `main`
+   - **Head repository:** Your own Fork
+   - **Compare branch:** Your working Branch
+4. Add a clear title and description.
+5. Click **Create pull request**.
+
+🎯 Your contribution is now submitted!
+
+The repository owner will review your changes and decide whether to merge them into the original repository.
+
+---
+
+## 🔄 12. Keep Your Fork Updated
+
+Sometimes the original repository gets new changes from other team members.
+
+To get these updates, first connect your local project to the original repository:
+
+```bash
+git remote add upstream https://github.com/zaDev-eg/Currency_forecasting.git
+```
+
+You only need to run this command once.
+
+Check your remote repositories:
+
+```bash
+git remote -v
+```
+
+To download the latest changes from the original repository:
+
+```bash
+git fetch upstream
+```
+
+Update your local `main` branch:
+
+```bash
+git checkout main
+git merge upstream/main
+```
+
+Finally, update your own Fork on GitHub:
+
+```bash
+git push origin main
+```
+
+💡 This helps keep your Fork synchronized with the original repository.
+
+---
+
+## 🧰 13. Troubleshooting
 
 Having a problem? Here are some common solutions.
 
@@ -210,7 +336,7 @@ If the problem continues, visit the official PyTorch installation page to get th
 
 ---
 
-## 💡 9. Important Notes
+## 💡 14. Important Notes
 
 A few things to keep in mind while working on the project:
 
@@ -219,6 +345,9 @@ A few things to keep in mind while working on the project:
 - ❌ Never upload the `.venv` folder to GitHub.
 - ❌ Never upload sensitive local files such as `.env`.
 - ✅ Always install dependencies using the shared `requirements.txt` file.
+- ✅ Create a separate Branch for each task.
+- ✅ Push your changes to your own Fork.
+- ✅ Submit a Pull Request to contribute to the original repository.
 
 ---
 
@@ -231,5 +360,5 @@ A few things to keep in mind while working on the project:
 </p>
 
 <p align="center">
-  <a href="https://github.com/zaDev-eg/Currency_forecasting">⭐ Visit the GitHub Repository</a>
+  <a href="https://github.com/zaDev-eg/Currency_forecasting">⭐ Visit the Original GitHub Repository</a>
 </p>
