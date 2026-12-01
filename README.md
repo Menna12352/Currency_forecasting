@@ -245,6 +245,8 @@ The repository owner will review your changes and decide whether to merge them i
 
 Sometimes the original repository gets new changes from other team members.
 
+Since your Fork is an independent copy, these changes will not appear automatically.
+
 To get these updates, first connect your local project to the original repository:
 
 ```bash
@@ -277,6 +279,23 @@ Finally, update your own Fork on GitHub:
 ```bash
 git push origin main
 ```
+
+### Update Your Working Branch
+
+If you already have a feature branch and want to include the latest updates from `main`, run:
+
+```bash
+git checkout feature/your-task-name
+git merge main
+```
+
+Replace `feature/your-task-name` with your actual branch name.
+
+💡 **Important Notes:**
+- You only need to configure `upstream` once.
+- Always update your local `main` branch before starting a new task.
+- Keep your working branches synchronized with `main` to reduce merge conflicts.
+- You do not need to create a new Fork to receive updates from the original repository.
 
 💡 This helps keep your Fork synchronized with the original repository.
 
