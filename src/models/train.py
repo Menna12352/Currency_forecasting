@@ -1,264 +1,298 @@
+import json
 from pathlib import Path
 
+from PIL import Image
 import torch
 import torch.nn as nn
 import torch.optim as optim
+from torch.utils.data import DataLoader, WeightedRandomSampler
+from torchvision import transforms
+from torchvision.datasets import ImageFolder
 
-from src.data_loader import get_data_loaders
-from src.models.cnn_model import CurrencyCNN
+from src.models.cnn_model import build_model
+
+
+def convert_to_rgb(image: Image.Image) -> Image.Image:
+    """Convert PIL image to RGB (pickle-safe)."""
+    return image.convert("RGB")
+
+
+def resolve_project_root() -> Path:
+    """Resolve the repository root directory regardless of script depth."""
+    current = Path(__file__).resolve()
+    for candidate in current.parents:
+        if (candidate / "dataset").exists() or (candidate / "notebooks").exists():
+            return candidate
+    return current.parents[2]
 
 
 # =====================================
-# 1. Hyperparameters
+# 1. Best Practical Hyperparameters
 # =====================================
 
-EPOCHS = 12
-LEARNING_RATE = 0.0001
+ARCH = "resnet18"          # الأقوى دقة وتعميمًا؛ يمكن تغييرها إلى "custom_cnn"
+EPOCHS = 15
 BATCH_SIZE = 16
-WEIGHT_DECAY = 0.0005
-PATIENCE = 5
+HEAD_LR = 1e-3             # معدل تعلم رأس التصنيف
+BACKBONE_LR = 1e-4         # معدل تعلم منخفض للـ backbone لتجنب تخريب الأوزان الجاهزة
+WEIGHT_DECAY = 1e-4
+DROPOUT_RATE = 0.3
+LABEL_SMOOTHING = 0.05
+IMAGE_SIZE = (224, 224)
+IMAGENET_MEAN = [0.485, 0.456, 0.406]
+IMAGENET_STD = [0.229, 0.224, 0.225]
 
-DEVICE = torch.device(
-    "cuda" if torch.cuda.is_available() else "cpu"
-)
-
-
-# =====================================
-# 2. Load Dataset
-# =====================================
-
-train_loader, valid_loader, _test_loader, class_names = get_data_loaders(
-    data_dir="notebooks/merged_dataset",
-    img_size=224,
-    batch_size=BATCH_SIZE,
-    num_workers=0
-)
-
-num_classes = len(class_names)
-
-print("Classes:", class_names)
-print("Number of classes:", num_classes)
-print("Device:", DEVICE)
+PROJECT_ROOT = resolve_project_root()
+DATA_DIR = PROJECT_ROOT / "dataset"
+ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
+ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
-# =====================================
-# 3. Initialize Model
-# =====================================
+def get_device() -> torch.device:
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
 
-model = CurrencyCNN(num_classes=num_classes).to(DEVICE)
 
-criterion = nn.CrossEntropyLoss()
-
-optimizer = optim.AdamW(
-    model.parameters(),
-    lr=LEARNING_RATE,
-    weight_decay=WEIGHT_DECAY
-)
-
-scheduler = optim.lr_scheduler.ReduceLROnPlateau(
-    optimizer,
-    mode="min",
-    factor=0.5,
-    patience=2
-)
+DEVICE = get_device()
 
 
 # =====================================
-# 4. Checkpoint Paths
+# 2. Pipeline & DataLoaders
 # =====================================
 
-checkpoint_dir = Path("checkpoints")
-checkpoint_dir.mkdir(parents=True, exist_ok=True)
-
-baseline_path = checkpoint_dir / "best_model.pth"
-best_path = checkpoint_dir / "best_model_regularized.pth"
-last_path = checkpoint_dir / "last_model_regularized.pth"
-
-if not baseline_path.exists():
-    raise FileNotFoundError("Baseline checkpoint not found!")
-
-
-# =====================================
-# 5. Load Baseline Weights
-# =====================================
-
-checkpoint = torch.load(
-    baseline_path,
-    map_location=DEVICE
-)
-
-if checkpoint["class_names"] != class_names:
-    raise ValueError("Class names do not match!")
-
-model.load_state_dict(checkpoint["model_state_dict"])
-
-baseline_valid_loss = checkpoint["validation_loss"]
-start_epoch = checkpoint["epoch"]
-
-# New optimizer: intentionally not restoring old Adam state
-best_valid_loss = float("inf")
-epochs_without_improvement = 0
-
-print("\n========== NEW REGULARIZATION EXPERIMENT ==========")
-print("Starting from baseline epoch:", start_epoch)
-print("Baseline Validation Loss:", baseline_valid_loss)
+def get_default_transforms() -> dict[str, transforms.Compose]:
+    base_steps = [
+        transforms.Lambda(convert_to_rgb),
+        transforms.Resize(IMAGE_SIZE),
+    ]
+    aug_steps = [
+        transforms.RandomRotation(degrees=10),
+        transforms.ColorJitter(brightness=0.15, contrast=0.15, saturation=0.10),
+    ]
+    norm_steps = [
+        transforms.ToTensor(),
+        transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
+    ]
+    return {
+        "train": transforms.Compose(base_steps + aug_steps + norm_steps),
+        "valid": transforms.Compose(base_steps + norm_steps),
+        "test": transforms.Compose(base_steps + norm_steps),
+    }
 
 
-# =====================================
-# 6. Helper Function: Safe Checkpoint
-# =====================================
-
-def save_checkpoint(path, data):
-    temporary_path = path.with_name(path.stem + ".tmp")
-    torch.save(data, temporary_path)
-    temporary_path.replace(path)
-
-
-# =====================================
-# 7. Training Loop
-# =====================================
-
-for epoch in range(start_epoch, start_epoch + EPOCHS):
-
-    model.train()
-    running_train_loss = 0.0
-
-    for images, labels in train_loader:
-
-        images = images.to(DEVICE)
-        labels = labels.to(DEVICE)
-
-        optimizer.zero_grad()
-
-        outputs = model(images)
-        loss = criterion(outputs, labels)
-
-        loss.backward()
-        optimizer.step()
-
-        running_train_loss += loss.item() * images.size(0)
-
-    train_loss = (
-        running_train_loss / len(train_loader.dataset)
+def build_weighted_sampler(targets: list[int]) -> WeightedRandomSampler:
+    class_counts = torch.bincount(torch.tensor(targets))
+    class_weights = 1.0 / class_counts.float()
+    sample_weights = [class_weights[label].item() for label in targets]
+    return WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=len(sample_weights),
+        replacement=True,
     )
 
 
-    # =================================
-    # 8. Validation
-    # =================================
+def load_dataloaders() -> tuple[dict[str, DataLoader], list[str], dict[int, str]]:
+    for split in ("train", "valid", "test"):
+        split_dir = DATA_DIR / split
+        if not split_dir.exists():
+            raise FileNotFoundError(
+                f"Missing split directory: {split_dir} (Resolved PROJECT_ROOT: {PROJECT_ROOT})"
+            )
 
-    model.eval()
-    running_valid_loss = 0.0
+    pipeline_file = ARTIFACTS_DIR / "preprocess_pipeline.pt"
+    if pipeline_file.exists():
+        bundle = torch.load(pipeline_file, map_location="cpu", weights_only=False)
+        transform_dict = bundle.get("transforms", get_default_transforms())
+    else:
+        transform_dict = get_default_transforms()
 
-    with torch.no_grad():
+    train_ds = ImageFolder(root=str(DATA_DIR / "train"), transform=transform_dict["train"])
+    valid_ds = ImageFolder(root=str(DATA_DIR / "valid"), transform=transform_dict["valid"])
+    test_ds = ImageFolder(root=str(DATA_DIR / "test"), transform=transform_dict["test"])
 
-        for images, labels in valid_loader:
+    train_sampler = build_weighted_sampler(train_ds.targets)
 
+    loaders = {
+        "train": DataLoader(
+            train_ds,
+            batch_size=BATCH_SIZE,
+            sampler=train_sampler,
+            shuffle=False,
+            num_workers=0,
+        ),
+        "valid": DataLoader(
+            valid_ds,
+            batch_size=BATCH_SIZE,
+            shuffle=False,
+            num_workers=0,
+        ),
+        "test": DataLoader(
+            test_ds,
+            batch_size=BATCH_SIZE,
+            shuffle=False,
+            num_workers=0,
+        ),
+    }
+
+    class_names = train_ds.classes
+    idx_to_class = {idx: name for idx, name in enumerate(class_names)}
+    return loaders, class_names, idx_to_class
+
+
+def build_optimizer_groups(model: nn.Module, arch: str) -> optim.Optimizer:
+    if arch.lower() == "resnet18":
+        backbone_params = [p for name, p in model.named_parameters() if not name.startswith("fc.")]
+        head_params = list(model.fc.parameters())
+        return optim.AdamW(
+            [
+                {"params": backbone_params, "lr": BACKBONE_LR},
+                {"params": head_params, "lr": HEAD_LR},
+            ],
+            weight_decay=WEIGHT_DECAY,
+        )
+
+    return optim.AdamW(model.parameters(), lr=3e-4, weight_decay=WEIGHT_DECAY)
+
+
+# =====================================
+# 3. Train & Evaluation Functions
+# =====================================
+
+def run_epoch(
+    model: nn.Module,
+    loader: DataLoader,
+    criterion: nn.Module,
+    optimizer: optim.Optimizer | None = None,
+) -> tuple[float, float]:
+    is_training = optimizer is not None
+    model.train() if is_training else model.eval()
+
+    running_loss = 0.0
+    correct = 0
+    total = 0
+
+    ctx = torch.enable_grad() if is_training else torch.no_grad()
+    with ctx:
+        for images, labels in loader:
             images = images.to(DEVICE)
             labels = labels.to(DEVICE)
+
+            if is_training:
+                optimizer.zero_grad()
 
             outputs = model(images)
             loss = criterion(outputs, labels)
 
-            running_valid_loss += (
-                loss.item() * images.size(0)
-            )
+            if is_training:
+                loss.backward()
+                optimizer.step()
 
-    valid_loss = (
-        running_valid_loss / len(valid_loader.dataset)
-    )
+            running_loss += loss.item() * images.size(0)
+            preds = outputs.argmax(dim=1)
+            correct += (preds == labels).sum().item()
+            total += images.size(0)
 
-
-    # =================================
-    # 9. Learning Rate Scheduler
-    # =================================
-
-    scheduler.step(valid_loss)
-
-    current_lr = optimizer.param_groups[0]["lr"]
-    print(
-        f"\nEpoch [{epoch + 1}/{start_epoch + EPOCHS}] "
-        f"Train Loss: {train_loss:.4f} "
-        f"Validation Loss: {valid_loss:.4f} "
-        f"LR: {current_lr:.6f}",
-        flush=True
-    )
+    return running_loss / total, correct / total
 
 
-    # =================================
-    # 10. Prepare Checkpoint Data
-    # =================================
+def main() -> None:
+    dataloaders, class_names, idx_to_class = load_dataloaders()
+    num_classes = len(class_names)
 
-    checkpoint_data = {
-        "epoch": epoch + 1,
-        "model_state_dict": model.state_dict(),
-        "optimizer_state_dict": optimizer.state_dict(),
-        "class_names": class_names,
-        "validation_loss": valid_loss,
-        "hyperparameters": {
-            "learning_rate": LEARNING_RATE,
-            "batch_size": BATCH_SIZE,
-            "weight_decay": WEIGHT_DECAY,
-            "dropout": 0.5,
-            "optimizer": "AdamW"
-        }
-    }
+    print("Project    :", PROJECT_ROOT)
+    print("Device     :", DEVICE)
+    print("Arch       :", ARCH)
+    print("Classes    :", class_names)
 
+    model = build_model(
+        num_classes=num_classes,
+        arch=ARCH,
+        dropout_rate=DROPOUT_RATE,
+        pretrained=True,
+    ).to(DEVICE)
 
-    # =================================
-    # 11. Save Last Checkpoint Every Epoch
-    # =================================
+    criterion = nn.CrossEntropyLoss(label_smoothing=LABEL_SMOOTHING)
+    optimizer = build_optimizer_groups(model, ARCH)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS, eta_min=1e-6)
 
-    save_checkpoint(last_path, checkpoint_data)
+    best_model_path = ARTIFACTS_DIR / "best_model.pt"
+    metrics_path = ARTIFACTS_DIR / "training_metrics.json"
 
-    print("Latest checkpoint saved!", flush=True)
+    best_val_acc = 0.0
+    best_val_loss = float("inf")
+    best_epoch = 0
+    history = {"train_loss": [], "train_acc": [], "val_loss": [], "val_acc": []}
 
+    for epoch in range(1, EPOCHS + 1):
+        train_loss, train_acc = run_epoch(model, dataloaders["train"], criterion, optimizer)
+        val_loss, val_acc = run_epoch(model, dataloaders["valid"], criterion, optimizer=None)
+        scheduler.step()
 
-    # =================================
-    # 12. Save Best Model
-    # =================================
-
-    if valid_loss < best_valid_loss:
-
-        best_valid_loss = valid_loss
-        epochs_without_improvement = 0
-
-        save_checkpoint(best_path, checkpoint_data)
-
-        print("Best model saved!", flush=True)
-
-    else:
-
-        epochs_without_improvement += 1
+        history["train_loss"].append(train_loss)
+        history["train_acc"].append(train_acc)
+        history["val_loss"].append(val_loss)
+        history["val_acc"].append(val_acc)
 
         print(
-            f"No improvement: "
-            f"{epochs_without_improvement}/{PATIENCE}",
-            flush=True
+            f"Epoch [{epoch:02d}/{EPOCHS:02d}] | "
+            f"Train Loss: {train_loss:.4f}, Acc: {train_acc:.4f} | "
+            f"Val Loss: {val_loss:.4f}, Acc: {val_acc:.4f}",
+            flush=True,
+        )
+
+        is_better = (val_acc > best_val_acc) or (
+            val_acc == best_val_acc and val_loss < best_val_loss
+        )
+        if is_better:
+            best_val_acc = val_acc
+            best_val_loss = val_loss
+            best_epoch = epoch
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "arch": ARCH,
+                    "model_state_dict": model.state_dict(),
+                    "val_acc": best_val_acc,
+                    "val_loss": best_val_loss,
+                    "class_names": class_names,
+                    "idx_to_class": idx_to_class,
+                    "image_size": IMAGE_SIZE,
+                    "mean": IMAGENET_MEAN,
+                    "std": IMAGENET_STD,
+                },
+                best_model_path,
+            )
+
+    best_ckpt = torch.load(best_model_path, map_location=DEVICE, weights_only=False)
+    model.load_state_dict(best_ckpt["model_state_dict"])
+    test_loss, test_acc = run_epoch(model, dataloaders["test"], criterion, optimizer=None)
+
+    print("\n========== FINAL RESULT ==========")
+    print(f"Best Epoch   : {best_epoch}")
+    print(f"Best Val Acc : {best_val_acc:.4f}")
+    print(f"Best Val Loss: {best_val_loss:.4f}")
+    print(f"Test Acc     : {test_acc:.4f}")
+    print(f"Test Loss    : {test_loss:.4f}")
+    print(f"Saved Model  : {best_model_path}")
+
+    with open(metrics_path, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "arch": ARCH,
+                "best_epoch": best_epoch,
+                "best_val_acc": best_val_acc,
+                "best_val_loss": best_val_loss,
+                "test_acc": test_acc,
+                "test_loss": test_loss,
+                "history": history,
+            },
+            f,
+            indent=4,
         )
 
 
-    # =================================
-    # 13. Early Stopping
-    # =================================
-
-    if epochs_without_improvement >= PATIENCE:
-
-        print("\nEarly stopping triggered!", flush=True)
-        break
-
-
-# =====================================
-# 14. Training Summary
-# =====================================
-
-print("\n========== TRAINING FINISHED ==========")
-
-print("Baseline Validation Loss:", baseline_valid_loss)
-print("Best New Validation Loss:", best_valid_loss)
-
-print("Best Model:", best_path)
-print("Last Checkpoint:", last_path)
-
-print("Best Checkpoint Exists:", best_path.exists())
-print("Last Checkpoint Exists:", last_path.exists())
+if __name__ == "__main__":
+    main()
